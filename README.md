@@ -13,3 +13,5 @@ Tools I will learn:
 - Kubernetes
 - Helm
 - AWS
+
+I am practicing Git and GitHub every day as part of my AWS DevOps journey.
