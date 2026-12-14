@@ -13,10 +13,12 @@ pipeline {
         ECR_REPOSITORY = 'aws-devops-cicd'
 
         ECR_REGISTRY = "${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com"
-
         DOCKER_IMAGE = "${ECR_REGISTRY}/${ECR_REPOSITORY}"
 
         DOCKERFILE_DIR = 'AWS/Project-02-CICD-Jenkins-Docker'
+
+        EC2_HOST = '54.92.233.50'
+        EC2_USER = 'ec2-user'
     }
 
     stages {
@@ -24,7 +26,6 @@ pipeline {
         stage('Checkout') {
             steps {
                 checkout scm
-
                 sh 'git rev-parse --short HEAD'
             }
         }
@@ -76,9 +77,65 @@ pipeline {
                     set -eu
 
                     docker push "${DOCKER_IMAGE}:${BUILD_NUMBER}"
-
                     docker push "${DOCKER_IMAGE}:latest"
                 '''
+            }
+        }
+
+        stage('Deploy to EC2') {
+            steps {
+                sshagent(credentials: ['ec2-ssh-credentials']) {
+                    sh '''
+                        set -eu
+
+                        REMOTE_IMAGE="${DOCKER_IMAGE}:${BUILD_NUMBER}"
+
+                        ssh \
+                          -o StrictHostKeyChecking=accept-new \
+                          -o ConnectTimeout=10 \
+                          "${EC2_USER}@${EC2_HOST}" \
+                          "bash -s" <<EOF
+
+set -euo pipefail
+
+echo "Logging in to Amazon ECR..."
+
+aws ecr get-login-password \
+  --region ${AWS_REGION} | \
+docker login \
+  --username AWS \
+  --password-stdin ${ECR_REGISTRY}
+
+echo "Pulling Docker image: ${REMOTE_IMAGE}"
+
+docker pull ${REMOTE_IMAGE}
+
+echo "Stopping old container..."
+
+docker stop aws-devops-website || true
+docker rm aws-devops-website || true
+
+echo "Starting new container..."
+
+docker run -d \
+  --name aws-devops-website \
+  --restart unless-stopped \
+  -p 80:80 \
+  ${REMOTE_IMAGE}
+
+echo "Verifying deployment..."
+
+sleep 3
+
+docker ps --filter name=aws-devops-website
+
+curl -fsS http://localhost/ > /dev/null
+
+echo "Deployment successful!"
+
+EOF
+                    '''
+                }
             }
         }
     }
@@ -91,11 +148,12 @@ pipeline {
         }
 
         success {
-            echo 'Docker image successfully pushed to Amazon ECR!'
+            echo 'CI/CD Pipeline completed successfully!'
+            echo 'Docker image built, pushed to ECR and deployed to EC2.'
         }
 
         failure {
-            echo 'Pipeline failed. Please check the Jenkins console output.'
+            echo 'Pipeline failed. Check Jenkins Console Output.'
         }
     }
 }
